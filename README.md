@@ -10,10 +10,10 @@ A aplicação é dividida em quatro microsserviços conteinerizados, interconect
 
 ```mermaid
 graph TD
-    User([Usuário/Navegador]) <--> |Porta 3000 (HTTP)| Frontend[Frontend: React + Vite]
-    Frontend <--> |Porta 8000 (API REST)| Backend[Backend: FastAPI]
-    Backend <--> |Porta 27017 (Conexão Assíncrona)| MongoDB[(MongoDB: Tomo de Cristal)]
-    Backend <--> |Porta 11434 (API Chat/Pull)| Ollama[Ollama: Oráculo Gemma 2B]
+    User(["Usuário / Navegador"]) <--> |"Porta 3000 (HTTP)"| Frontend["Frontend: React + Vite"]
+    Frontend <--> |"Porta 8000 (API REST)"| Backend["Backend: FastAPI"]
+    Backend <--> |"Porta 27017 (Conexão Assíncrona)"| MongoDB[("MongoDB: Tomo de Cristal")]
+    Backend <--> |"Porta 11434 (API Chat/Pull)"| Ollama["Ollama: Oráculo Gemma 2B"]
 ```
 
 ### Detalhes do Fluxo de Dados:
