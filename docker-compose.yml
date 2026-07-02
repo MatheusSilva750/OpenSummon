@@ -59,6 +59,17 @@ services:
       - gemma_network
     restart: unless-stopped
 
+  image-generator:
+    build:
+      context: ./image-service
+    container_name: gemma_image_generator
+    ports:
+      - "8001:8001"
+    networks:
+      - gemma_network
+    restart: unless-stopped
+
+
 networks:
   gemma_network:
     driver: bridge

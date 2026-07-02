@@ -38,6 +38,8 @@ export const useChatStore = create((set, get) => ({
       if (data.activeEntityId) {
         set({ activeEntityId: data.activeEntityId });
       }
+      // Verificamos se há algum download de modelo em andamento no backend
+      get().checkActivePull();
     } catch (error) {
       console.error('Error fetching session:', error);
       get().showToast('🔮 Erro ao invocar registros passados.');
@@ -289,43 +291,78 @@ export const useChatStore = create((set, get) => ({
 
   // Pull local model via backend
   pullModel: async () => {
+    if (get().isPulling) return;
+    
     set({ isPulling: true, pullProgress: { status: 'Iniciando evocação...', completed: 0, total: 100 } });
     try {
       const response = await fetch(`${API_BASE}/api/pull-model`, { method: 'POST' });
       if (!response.ok) throw new Error('Falha ao abrir portal astral');
       
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder('utf-8');
-      
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
+      await get().pollPullStatus();
+    } catch (error) {
+      console.error('Error initiating pull:', error);
+      set({ isPulling: false });
+      get().showToast('❌ O ritual de evocação falhou.');
+    }
+  },
+
+  pollPullStatus: async () => {
+    const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+    
+    while (true) {
+      try {
+        const response = await fetch(`${API_BASE}/api/pull-model/status`);
+        if (!response.ok) throw new Error('Erro ao consultar status');
         
-        const chunk = decoder.decode(value, { stream: true });
-        const lines = chunk.split('\\n').filter(Boolean);
-        for (const line of lines) {
-          try {
-            const data = JSON.parse(line);
-            if (data.status === 'error') {
-               throw new Error(data.message);
-            }
-            set({ pullProgress: { 
-              status: data.status, 
+        const data = await response.json();
+        
+        if (data.status === 'pulling') {
+          set({ 
+            isPulling: true,
+            pullProgress: { 
+              status: data.message || 'Evocando...', 
               completed: data.completed || 0, 
               total: data.total || 100 
-            }});
-          } catch (e) {
-            // ignore JSON parse error on chunk boundaries
-          }
+            } 
+          });
+        } else if (data.status === 'completed') {
+          set({ 
+            isPulling: false,
+            pullProgress: { status: 'Manifestação Concluída!', completed: 100, total: 100 } 
+          });
+          get().showToast('✨ O modelo (Gemma 2B) desceu ao nosso plano!');
+          break;
+        } else if (data.status === 'error') {
+          set({ isPulling: false });
+          get().showToast(`❌ O ritual de evocação falhou: ${data.message}`);
+          break;
+        }
+      } catch (err) {
+        console.error('Erro no polling do pull do modelo:', err);
+      }
+      await delay(1000);
+    }
+  },
+
+  checkActivePull: async () => {
+    try {
+      const response = await fetch(`${API_BASE}/api/pull-model/status`);
+      if (response.ok) {
+        const data = await response.json();
+        if (data.status === 'pulling') {
+          set({ 
+            isPulling: true, 
+            pullProgress: { 
+              status: data.message || 'Evocando...', 
+              completed: data.completed || 0, 
+              total: data.total || 100 
+            } 
+          });
+          get().pollPullStatus();
         }
       }
-      set({ pullProgress: { status: 'Manifestação Concluída!', completed: 100, total: 100 } });
-      get().showToast('✨ O modelo (Gemma 2B) desceu ao nosso plano!');
-    } catch (error) {
-      console.error('Error pulling model:', error);
-      get().showToast('❌ O ritual de evocação falhou.');
-    } finally {
-      setTimeout(() => set({ isPulling: false }), 2000);
+    } catch (e) {
+      console.error('Erro ao checar pull ativo na inicialização:', e);
     }
   }
 }));
