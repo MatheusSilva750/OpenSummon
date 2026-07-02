@@ -1,18 +1,22 @@
 # Documentação da Arquitetura do Backend
 
-Este backend foi desenvolvido utilizando o framework **FastAPI** e refatorado para seguir a arquitetura modular baseada em **Handlers e Tools** (Manipuladores e Ferramentas). Esse padrão melhora a legibilidade, facilita a manutenção, permite escalar o código e separa claramente a camada de roteamento da API da camada de regras de negócio (especialmente a integração com a IA via LangGraph).
+Este backend foi desenvolvido utilizando o framework **FastAPI** e segue uma arquitetura modular baseada em **Routers** (Roteadores) e **Tools** (Grafos de Inteligência Artificial). Esse padrão melhora a legibilidade, facilita a manutenção, permite escalar o código de maneira organizada e separa claramente os diferentes domínios de negócio.
 
 ## Estrutura de Arquivos
 
 A divisão modular da arquitetura no diretório `backend` está organizada da seguinte maneira:
 
-```
+```text
 backend/
-├── main.py        # Ponto de entrada e configuração do servidor FastAPI
-├── database.py    # Conexão e inicialização com o banco de dados (MongoDB)
-├── schemas.py     # Definição dos modelos de dados e validações (Pydantic)
-├── handlers.py    # Controladores/Manipuladores (Rotas da API REST)
-└── tools.py       # Regras de negócio de Inteligência Artificial e LangGraph
+├── main.py            # Ponto de entrada e configuração do servidor FastAPI
+├── database.py        # Conexão e inicialização assíncrona com o MongoDB
+├── schemas.py         # Definição dos modelos de dados (Pydantic) e estados do agente (TypedDict)
+├── tools.py           # Regras de Inteligência Artificial e fluxo do LangGraph
+└── routers/           # Diretório que separa as rotas (handlers) por domínio
+    ├── chat.py        # Rota de interação do chat e streaming do LangGraph
+    ├── entities.py    # Rotas de CRUD do Panteão (Entidades do Grimório)
+    ├── model.py       # Rotas de background task e polling para puxar o modelo localmente
+    └── session.py     # Rota para salvar/carregar o estado atual da sessão
 ```
 
 ---
@@ -21,45 +25,31 @@ backend/
 
 ### 1. `main.py` (Ponto de Entrada)
 Este é o arquivo inicializador da aplicação web.
-- **Responsabilidades:**
-  - Instanciar a aplicação FastAPI (`app = FastAPI(...)`).
-  - Configurar middlewares, como o `CORSMiddleware`, para permitir acessos de diferentes origens (frontend).
-  - Incluir os agrupamentos de rotas (o `router` exportado por `handlers.py`).
-  - Gerenciar eventos do ciclo de vida da aplicação, como o `startup_event` que pré-popula o banco de dados com a entidade padrão caso ele esteja vazio.
+- Instancia a aplicação FastAPI.
+- Configura middlewares como `CORSMiddleware`.
+- Inclui modularmente todos os agrupamentos de rotas (routers) da aplicação usando `app.include_router()`.
+- Gerencia eventos do ciclo de vida, como `startup_event` que pré-popula o banco de dados.
 
-### 2. `database.py` (Camada de Dados)
-Isola toda a lógica e os parâmetros de conexão com o banco de dados.
-- **Responsabilidades:**
-  - Iniciar a conexão assíncrona usando `AsyncIOMotorClient` para o MongoDB.
-  - Exportar os ponteiros diretos para as coleções utilizadas (`entities_collection` e `sessions_collection`).
-  - Fornecer funções auxiliares de inicialização de dados (`read_initial_personality_contract`).
+### 2. `routers/` (Camada de Roteamento)
+Onde as requisições HTTP do cliente "desaguam". Atua como os **Controladores** da arquitetura:
+- **`entities.py`**: Rotas RESTful clássicas (`GET`, `POST`, `PUT`, `DELETE`) focadas exclusivamente no CRUD do banco de dados (MongoDB).
+- **`session.py`**: Lida com a persistência de estado do usuário (grau iniciático, chat ativo).
+- **`chat.py`**: Encaminha requisições de mensagens para o grafo de IA (`tools.py`) realizando streaming assíncrono (NDJSON) da resposta do LLM, além de higienizar o histórico (como remover chunks de base64).
+- **`model.py`**: Gerencia chamadas lentas com `BackgroundTasks` para permitir ao Ollama baixar modelos pesados sem travar a interface da API, providenciando um endpoint de pooling de progresso.
 
-### 3. `schemas.py` (Camada de Contratos e Validação)
-Onde todos os tipos e formatos dos dados que circulam na API e nos nós do LangGraph estão definidos, prevenindo erros em tempo de execução.
-- **Responsabilidades:**
-  - Classes do `pydantic.BaseModel` que estipulam como requisições e respostas REST devem se parecer (ex: `Message`, `SessionState`, `EntityCreate`).
-  - Tipos baseados no `TypedDict` para estruturar e tipar fortemente os estados internos da Inteligência Artificial (ex: `AgentState`).
+### 3. `tools.py` (Camada de IA - LangGraph)
+Contém o "cérebro" da IA da aplicação.
+- Cria a rede neural da conversa através da biblioteca `langgraph`.
+- Define nós independentes (ex: `classify_node` para intenção estrita, `image_node` para geração remota, e `chat_node` para responder com a personalidade escolhida).
+- Assegura o propagamento correto das chaves de estado de stream (RunnableConfig) durante a inferência com LLMs (`ChatOllama`).
 
-### 4. `handlers.py` (Camada de Roteamento)
-Onde as requisições HTTP do cliente "desaguam". Em uma arquitetura limpa, isso atua como o **Controlador**.
-- **Responsabilidades:**
-  - Definir e expor as rotas e métodos (`GET`, `POST`, `PUT`, `DELETE`).
-  - Lidar diretamente com as requisições e respostas sem conter regras de negócio complexas.
-  - Chamar operações diretas no banco de dados para CRUD simples (como entidades e sessão).
-  - Encaminhar requisições densas de processamento cognitivo para o arquivo `tools.py` e formatar o retorno (como no uso do *StreamingResponse*).
-
-### 5. `tools.py` (Camada de Serviços / Inteligência Artificial)
-Contém o "cérebro" e a lógica externa. É onde a complexidade das integrações reside.
-- **Responsabilidades:**
-  - Definir os *Nodes* do LangGraph (`classify_node`, `chat_node`, `image_node`).
-  - Lidar com o modelo de IA (via `langchain_ollama` e LLMs locais).
-  - Gerenciar comunicações complexas por HTTP com serviços externos (como um gerador de imagens por API).
-  - Compilar e exportar o grafo (`graph = builder.compile()`) para ser invocado pelo endpoint.
+### 4. `schemas.py` & `database.py`
+Fornecem a infraestrutura rígida para garantir que o backend não estoure ou trave: validações estritas pelo Pydantic para os JSONs recebidos do front, e conectores I/O isolados com Motor para o banco de dados NoSQL.
 
 ---
 
-## Vantagens desta Arquitetura
+## Vantagens desta Arquitetura Modulada
 
-1. **Testabilidade:** Módulos menores e focados permitem testar as rotas (`handlers.py`) independentemente dos algoritmos de IA (`tools.py`).
-2. **Escalabilidade:** Se novos endpoints forem criados ou se novas ferramentas de LangChain precisarem ser acopladas, cada um tem seu arquivo claro, evitando que o `main.py` se torne um gargalo de desenvolvimento.
-3. **Prevenção de Dependência Circular:** Ao forçar os manipuladores a importar ferramentas, ferramentas a importarem schemas, e o entrypoint importar os manipuladores, forma-se um fluxo lógico uniderecional no uso e dependências do código.
+1. **Separação de Domínios:** Se uma funcionalidade precisar de modificação (como a lógica de chat), o desenvolvedor só precisa acessar `routers/chat.py` e `tools.py`, sem poluir o CRUD de entidades.
+2. **Escalabilidade Colaborativa:** Diferentes programadores podem trabalhar em `routers` distintos ao mesmo tempo sem causar conflitos severos de *merge* no git.
+3. **Facilidade de Leitura:** O `main.py` atua apenas como integrador central (um arquivo magro e direto ao ponto).
